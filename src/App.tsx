@@ -26,7 +26,9 @@ const SHOW_CONFIG = {
     takeoffRise: 3.5, // Grid liftoff duration (s)
     takeoffSwarm: 3.5, // Swarm bloom duration (s)
     countdownDigit: 1.25, // Snappy countdown 5 -> 4 -> 3 -> 2 -> 1 (s)
-    shapeHold: 4.5, // Each shape morph hold time (s)
+    shapeHold: 4.2, // Each shape morph hold time (s)
+    winePour: 5.2, // Wine bottle tilting & filling the glass (s)
+    cheers: 4.8, // Two glasses clinking in a cheers toast (s)
     mainMessage: 6.0, // "HAPPY NEW YEAR" / custom message hold (s)
     yearMessage: 6.0, // "2027" hold (s)
     finaleBurst: 6.0, // Radial multi-color firework burst (s)
@@ -148,8 +150,10 @@ type CueId =
   | 'shape-star'
   | 'shape-heart'
   | 'shape-moon'
-  | 'shape-champagne'
   | 'shape-globe'
+  | 'shape-champagne'
+  | 'shape-wine-pour'
+  | 'shape-cheers'
   | 'text-greeting'
   | 'text-year'
   | 'finale-burst'
@@ -178,8 +182,10 @@ function buildTimeline(): { cues: CueSegment[]; totalDuration: number } {
     { id: 'shape-star', label: 'Constellation · Star', duration: t.shapeHold },
     { id: 'shape-heart', label: 'Constellation · Heart', duration: t.shapeHold },
     { id: 'shape-moon', label: 'Constellation · Crescent Moon', duration: t.shapeHold },
-    { id: 'shape-champagne', label: 'Celebration · Champagne', duration: t.shapeHold },
     { id: 'shape-globe', label: 'Celebration · Rotating Globe', duration: t.shapeHold },
+    { id: 'shape-champagne', label: 'Celebration · Glass', duration: t.shapeHold },
+    { id: 'shape-wine-pour', label: 'Celebration · Filling Wine', duration: t.winePour },
+    { id: 'shape-cheers', label: 'Celebration · Cheers!', duration: t.cheers },
     { id: 'text-greeting', label: 'Main Greeting', duration: t.mainMessage },
     { id: 'text-year', label: '2027', duration: t.yearMessage },
     { id: 'finale-burst', label: 'Grand Finale', duration: t.finaleBurst },
@@ -591,6 +597,31 @@ class DroneShowAudio {
     overtone.start(start);
     osc.stop(start + duration + 0.05);
     overtone.stop(start + duration * 0.65);
+  }
+
+  public playCrystalClink(): void {
+    if (!this.ctx || !this.fxGain || this.isMuted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const partials = [
+      { freq: 2180, gain: 0.11, dur: 1.15 },
+      { freq: 3340, gain: 0.075, dur: 0.85 },
+      { freq: 4580, gain: 0.045, dur: 0.55 },
+    ];
+    for (const p of partials) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.freq, now);
+
+      const env = this.ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(p.gain, now + 0.006);
+      env.gain.exponentialRampToValueAtTime(0.0004, now + p.dur);
+
+      osc.connect(env);
+      env.connect(this.fxGain);
+      osc.start(now);
+      osc.stop(now + p.dur + 0.04);
+    }
   }
 
   public playFireworkLaunch(): void {
@@ -1034,6 +1065,96 @@ class TargetSampler {
 
     return [...heartTargets, ...textTargets];
   }
+
+  /**
+   * Sample a normalized local wine bottle silhouette (coordinates in -1..1 range)
+   * around its center so it can be smoothly tilted and positioned each frame.
+   */
+  public sampleLocalWineBottle(maxTargets: number): Array<{ lx: number; ly: number; t: number }> {
+    const dim = 320;
+    const cx = dim * 0.5;
+    const cy = dim * 0.5;
+    const s = 120;
+
+    const pts = this.samplePixels(dim, dim, maxTargets, (ctx) => {
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 7;
+
+      // Bottle outline: lip, slender neck, shoulder taper, body, flat base
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.09, cy - s * 0.78);
+      ctx.lineTo(cx - s * 0.09, cy - s * 0.36);
+      ctx.quadraticCurveTo(cx - s * 0.1, cy - s * 0.22, cx - s * 0.24, cy - s * 0.1);
+      ctx.lineTo(cx - s * 0.24, cy + s * 0.72);
+      ctx.quadraticCurveTo(cx - s * 0.24, cy + s * 0.78, cx - s * 0.16, cy + s * 0.78);
+      ctx.lineTo(cx + s * 0.16, cy + s * 0.78);
+      ctx.quadraticCurveTo(cx + s * 0.24, cy + s * 0.78, cx + s * 0.24, cy + s * 0.72);
+      ctx.lineTo(cx + s * 0.24, cy - s * 0.1);
+      ctx.quadraticCurveTo(cx + s * 0.1, cy - s * 0.22, cx + s * 0.09, cy - s * 0.36);
+      ctx.lineTo(cx + s * 0.09, cy - s * 0.78);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Bottle collar ring & front label frame
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.12, cy - s * 0.74);
+      ctx.lineTo(cx + s * 0.12, cy - s * 0.74);
+      ctx.stroke();
+
+      ctx.lineWidth = 5;
+      ctx.strokeRect(cx - s * 0.15, cy + s * 0.06, s * 0.3, s * 0.38);
+    });
+
+    return pts.map((p) => ({
+      lx: (p.x - cx) / s,
+      ly: (p.y - cy) / s,
+      t: p.t,
+    }));
+  }
+
+  /**
+   * Sample a normalized local stemmed wine glass silhouette (coordinates in -1..1)
+   * for stationary wine pouring and animated twin-glass cheers clinking.
+   */
+  public sampleLocalWineGlass(maxTargets: number): Array<{ lx: number; ly: number; t: number }> {
+    const dim = 320;
+    const cx = dim * 0.5;
+    const cy = dim * 0.5;
+    const s = 120;
+
+    const pts = this.samplePixels(dim, dim, maxTargets, (ctx) => {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 7.5;
+
+      // Tulip wine bowl
+      ctx.beginPath();
+      ctx.moveTo(cx - s * 0.25, cy - s * 0.56);
+      ctx.quadraticCurveTo(cx - s * 0.34, cy - s * 0.02, cx, cy + s * 0.12);
+      ctx.quadraticCurveTo(cx + s * 0.34, cy - s * 0.02, cx + s * 0.25, cy - s * 0.56);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Slender stem & base
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + s * 0.12);
+      ctx.lineTo(cx, cy + s * 0.68);
+      ctx.moveTo(cx - s * 0.24, cy + s * 0.68);
+      ctx.lineTo(cx + s * 0.24, cy + s * 0.68);
+      ctx.stroke();
+    });
+
+    return pts.map((p) => ({
+      lx: (p.x - cx) / s,
+      ly: (p.y - cy) / s,
+      t: p.t,
+    }));
+  }
 }
 
 // Generate 3D points on a sphere (meridians, parallels, stylized continents)
@@ -1280,6 +1401,9 @@ export default function App() {
     swarmSeeds: Array<{ nx: number; ny: number; t: number }>;
     sampler: TargetSampler | null;
     cachedTargets: Map<string, TargetPoint[]>;
+    wineBottleModel: Array<{ lx: number; ly: number; t: number }>;
+    wineGlassModel: Array<{ lx: number; ly: number; t: number }>;
+    cheersClinked: boolean;
     finaleBurstWave: number;
     lastTimestamp: number;
   }>({
@@ -1307,6 +1431,9 @@ export default function App() {
     swarmSeeds: [],
     sampler: null,
     cachedTargets: new Map(),
+    wineBottleModel: [],
+    wineGlassModel: [],
+    cheersClinked: false,
     finaleBurstWave: 0,
     lastTimestamp: 0,
   });
@@ -1365,7 +1492,10 @@ export default function App() {
     sim.stars = stars;
     sim.buildings = buildings;
     sim.globeModel = createGlobeModel(Math.min(360, SHOW_CONFIG.droneCount));
-    sim.sampler = new TargetSampler();
+    const sampler = new TargetSampler();
+    sim.sampler = sampler;
+    sim.wineBottleModel = sampler.sampleLocalWineBottle(135);
+    sim.wineGlassModel = sampler.sampleLocalWineGlass(130);
 
     // Seed swarm, burst, and parked-star coordinates
     const rng = createRng(992027);
@@ -1699,6 +1829,10 @@ export default function App() {
           } else {
             audio.playChime(587.33, 0.08, 1.8);
           }
+        } else if (cue.id === 'shape-wine-pour') {
+          audio.playChime(523.25, 0.08, 1.7);
+        } else if (cue.id === 'shape-cheers') {
+          sim.cheersClinked = false;
         } else if (cue.id === 'finale-burst') {
           if (previousCue !== null) {
             audio.playFireworkBurst(1.0);
@@ -1781,6 +1915,265 @@ export default function App() {
             d.tx = d.parkedX;
             d.ty = d.parkedY;
             d.targetAlpha = 0.22;
+            d.targetScale = 0.55;
+            d.isParkedStar = true;
+          }
+        }
+      } else if (cue.id === 'shape-wine-pour') {
+        // Animated Wine Bottle pouring into & filling the Wine Glass
+        const cx = w * 0.5;
+        const cy = h * 0.43;
+        const s = Math.min(w * 0.34, h * 0.32);
+
+        const glassX = cx - s * 0.2;
+        const glassY = cy + s * 0.22;
+
+        // Smooth tilt of wine bottle over the glass
+        const tiltEnter = clamp(cueProgress / 0.2, 0, 1);
+        const tiltExit = clamp((cueProgress - 0.85) / 0.15, 0, 1);
+        const pourTilt =
+          -0.28 -
+          0.92 * (1 - Math.pow(1 - tiltEnter, 2)) +
+          0.52 * Math.pow(tiltExit, 2) +
+          Math.sin(cueElapsed * 2.8) * 0.035;
+
+        const bottleX = cx + s * 0.44;
+        const bottleY = cy - s * 0.44;
+        const cosB = Math.cos(pourTilt);
+        const sinB = Math.sin(pourTilt);
+
+        // World position of bottle lip (local offset: 0, -0.78)
+        const lipX = bottleX + 0 * cosB - -0.78 * s * sinB;
+        const lipY = bottleY + 0 * sinB + -0.78 * s * cosB;
+
+        const fillLevel = clamp((cueProgress - 0.12) / 0.72, 0.04, 0.86);
+        const isPouring = cueProgress >= 0.1 && cueProgress <= 0.87;
+        const bowlBottomY = glassY + s * 0.08;
+        const bowlTopY = glassY - s * 0.52;
+        const surfaceY = lerp(bowlBottomY, bowlTopY, fillLevel);
+
+        const wineColor: RGB =
+          sim.theme === 'gold'
+            ? { r: 228, g: 46, b: 84 }
+            : sim.theme === 'neon'
+              ? { r: 244, g: 63, b: 142 }
+              : { r: 238, g: 68, b: 120 };
+        const wineHighlight: RGB =
+          sim.theme === 'gold'
+            ? { r: 255, g: 138, b: 158 }
+            : { r: 255, g: 180, b: 225 };
+
+        const bottlePts = sim.wineBottleModel;
+        const glassPts = sim.wineGlassModel;
+        const bottleCount = Math.min(bottlePts.length, 135);
+        const glassCount = Math.min(glassPts.length, 130);
+        const streamCount = 42;
+        const fillCount = Math.max(40, sim.drones.length - bottleCount - glassCount - streamCount);
+
+        let idx = 0;
+
+        // 1) Crystal Wine Glass outline
+        for (let k = 0; k < glassCount && idx < sim.drones.length; k++, idx++) {
+          const gp = glassPts[k];
+          const d = sim.drones[idx];
+          d.tx = glassX + gp.lx * s;
+          d.ty = glassY + gp.ly * s;
+          d.targetColor = getThemeColor(sim.theme, gp.t, cue.id);
+          d.targetAlpha = 0.96;
+          d.targetScale = 0.95;
+          d.isParkedStar = false;
+        }
+
+        // 2) Tilting Wine Bottle
+        for (let k = 0; k < bottleCount && idx < sim.drones.length; k++, idx++) {
+          const bp = bottlePts[k];
+          const d = sim.drones[idx];
+          const rx = bp.lx * s * cosB - bp.ly * s * sinB;
+          const ry = bp.lx * s * sinB + bp.ly * s * cosB;
+          d.tx = bottleX + rx;
+          d.ty = bottleY + ry;
+          // Distinct bottle emerald/gold-foil styling
+          const isNeckOrLabel = bp.ly < -0.45 || (bp.ly > 0.05 && bp.ly < 0.45 && Math.abs(bp.lx) < 0.16);
+          if (sim.theme === 'gold') {
+            d.targetColor = isNeckOrLabel ? { r: 255, g: 222, b: 135 } : { r: 96, g: 214, b: 162 };
+          } else if (sim.theme === 'neon') {
+            d.targetColor = isNeckOrLabel ? { r: 34, g: 211, b: 238 } : { r: 168, g: 85, b: 247 };
+          } else {
+            d.targetColor = getThemeColor('rainbow', bp.t, cue.id);
+          }
+          d.targetAlpha = 0.95;
+          d.targetScale = 0.95;
+          d.isParkedStar = false;
+        }
+
+        // 3) Pouring Wine Stream from bottle lip into glass
+        for (let k = 0; k < streamCount && idx < sim.drones.length; k++, idx++) {
+          const d = sim.drones[idx];
+          if (isPouring) {
+            const u = (cueElapsed * 1.45 + k / streamCount) % 1;
+            const targetStreamX = glassX + Math.sin(u * Math.PI * 2 + cueElapsed * 4) * s * 0.025;
+            const nextX = lerp(lipX, targetStreamX, Math.pow(u, 0.7));
+            const nextY = lerp(lipY, surfaceY, Math.pow(u, 1.38));
+            // When droplet wraps from bottom of glass back to bottle lip, snap cleanly without streaking upward
+            if (cueElapsed > 0.65 && d.y - nextY > s * 0.32) {
+              d.x = nextX;
+              d.y = nextY;
+              d.vx = 0;
+              d.vy = 0;
+              d.trail = [];
+            }
+            d.tx = nextX;
+            d.ty = nextY;
+            d.targetColor = k % 3 === 0 ? wineHighlight : wineColor;
+            d.targetAlpha = 0.98;
+            d.targetScale = 0.88;
+            d.isParkedStar = false;
+          } else {
+            d.tx = glassX;
+            d.ty = surfaceY;
+            d.targetColor = wineColor;
+            d.targetAlpha = 0.18;
+            d.targetScale = 0.5;
+            d.isParkedStar = true;
+          }
+        }
+
+        // 4) Rising Wine Fill inside the Glass Bowl
+        for (let k = 0; k < fillCount && idx < sim.drones.length; k++, idx++) {
+          const d = sim.drones[idx];
+          // Golden-ratio distribution within [0, fillLevel] height of tulip bowl
+          const hFrac = ((k + 0.5) / fillCount) * fillLevel;
+          const xSeed = ((k * 0.6180339887) % 1) * 2 - 1;
+          const halfWidth = s * 0.24 * Math.pow(Math.max(0.04, hFrac), 0.45);
+          const waveOffset =
+            hFrac > fillLevel * 0.84
+              ? Math.sin(xSeed * 3.5 + cueElapsed * 6.0) * s * 0.022 * (isPouring ? 1 : 0.35)
+              : 0;
+          d.tx = glassX + xSeed * halfWidth;
+          d.ty = lerp(bowlBottomY, bowlTopY, hFrac) + waveOffset;
+          d.targetColor = hFrac > fillLevel * 0.85 ? wineHighlight : wineColor;
+          d.targetAlpha = 0.9;
+          d.targetScale = 0.86;
+          d.isParkedStar = false;
+        }
+      } else if (cue.id === 'shape-cheers') {
+        // Two Wine-Filled Glasses gliding inward, clinking, and bursting with Cheers sparkles
+        const cx = w * 0.5;
+        const cy = h * 0.44;
+        const s = Math.min(w * 0.31, h * 0.29);
+
+        // Approach (0..0.36) -> Clink -> Elastic settle (0.36..0.58) -> Toast lift (0.58..1.0)
+        let sep = s * 0.68;
+        let tilt = 0.04;
+        let toastLiftY = 0;
+
+        if (cueProgress < 0.36) {
+          const p = cueProgress / 0.36;
+          const eased = 1 - Math.pow(1 - p, 2.4);
+          sep = lerp(s * 0.68, s * 0.27, eased);
+          tilt = lerp(0.04, 0.26, eased);
+        } else if (cueProgress < 0.58) {
+          const p = (cueProgress - 0.36) / 0.22;
+          const bounce = Math.sin(p * Math.PI);
+          sep = lerp(s * 0.27, s * 0.33, p) + bounce * s * 0.03;
+          tilt = lerp(0.26, 0.16, p);
+          toastLiftY = -s * 0.04 * p;
+        } else {
+          const p = (cueProgress - 0.58) / 0.42;
+          sep = s * 0.33;
+          tilt = 0.16 + Math.sin(p * Math.PI) * 0.04;
+          toastLiftY = -s * 0.04 - Math.sin(p * Math.PI) * s * 0.05;
+        }
+
+        // Trigger crystal clink audio + sparkle particles once at clink moment
+        if (cueProgress >= 0.35 && !sim.cheersClinked) {
+          sim.cheersClinked = true;
+          audio.playCrystalClink();
+          explodeFirework(cx, cy - s * 0.38, { r: 255, g: 232, b: 145 });
+        }
+
+        const wineColor: RGB =
+          sim.theme === 'gold'
+            ? { r: 228, g: 46, b: 84 }
+            : sim.theme === 'neon'
+              ? { r: 244, g: 63, b: 142 }
+              : { r: 238, g: 68, b: 120 };
+
+        const glassPts = sim.wineGlassModel;
+        const outlinePerGlass = Math.min(glassPts.length, 115);
+        const fillPerGlass = 42;
+        const leftX = cx - sep;
+        const rightX = cx + sep;
+        const glassY = cy + toastLiftY;
+
+        let idx = 0;
+
+        // Helper to place one tilted filled glass
+        const placeCheersGlass = (gx: number, gy: number, angle: number, colorOffset: number) => {
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+
+          for (let k = 0; k < outlinePerGlass && idx < sim.drones.length; k++, idx++) {
+            const gp = glassPts[k];
+            const d = sim.drones[idx];
+            const rx = gp.lx * s * cosA - gp.ly * s * sinA;
+            const ry = gp.lx * s * sinA + gp.ly * s * cosA;
+            d.tx = gx + rx;
+            d.ty = gy + ry;
+            d.targetColor = getThemeColor(sim.theme, (gp.t + colorOffset) % 1, cue.id);
+            d.targetAlpha = 0.98;
+            d.targetScale = 0.94;
+            d.isParkedStar = false;
+          }
+
+          for (let k = 0; k < fillPerGlass && idx < sim.drones.length; k++, idx++) {
+            const d = sim.drones[idx];
+            const hFrac = ((k + 0.5) / fillPerGlass) * 0.72;
+            const xSeed = ((k * 0.6180339887) % 1) * 2 - 1;
+            const lx = xSeed * 0.22 * Math.pow(Math.max(0.06, hFrac), 0.45);
+            const ly = lerp(0.08, -0.5, hFrac);
+            const rx = lx * s * cosA - ly * s * sinA;
+            const ry = lx * s * sinA + ly * s * cosA;
+            d.tx = gx + rx;
+            d.ty = gy + ry;
+            d.targetColor = wineColor;
+            d.targetAlpha = 0.9;
+            d.targetScale = 0.85;
+            d.isParkedStar = false;
+          }
+        };
+
+        placeCheersGlass(leftX, glassY, tilt, 0);
+        placeCheersGlass(rightX, glassY, -tilt, 0.35);
+
+        // Radiant Cheers starburst rays from the clink point
+        const clinkX = cx;
+        const clinkY = cy - s * 0.4 + toastLiftY;
+        const sparkDrones = sim.drones.length - idx;
+        const clinkProgress = clamp((cueProgress - 0.34) / 0.66, 0, 1);
+
+        for (let k = 0; k < sparkDrones && idx < sim.drones.length; k++, idx++) {
+          const d = sim.drones[idx];
+          if (clinkProgress > 0) {
+            const rayCount = 9;
+            const rayIdx = k % rayCount;
+            const baseAngle = -Math.PI * 0.92 + (rayIdx / (rayCount - 1)) * Math.PI * 0.84;
+            const distFrac = 0.22 + ((Math.floor(k / rayCount) % 8) / 8) * 0.78;
+            const expand = Math.sin(Math.min(1, clinkProgress * 1.2) * Math.PI * 0.5);
+            const r = s * 0.85 * distFrac * expand;
+            d.tx = clinkX + Math.cos(baseAngle) * r;
+            d.ty = clinkY + Math.sin(baseAngle) * r;
+            d.targetColor =
+              sim.theme === 'gold'
+                ? { r: 255, g: 242, b: 175 }
+                : getThemeColor(sim.theme, rayIdx / rayCount, cue.id);
+            d.targetAlpha = 0.95 * (1 - clinkProgress * 0.3);
+            d.targetScale = 0.95;
+            d.isParkedStar = false;
+          } else {
+            d.tx = d.parkedX;
+            d.ty = d.parkedY;
+            d.targetAlpha = 0.24;
             d.targetScale = 0.55;
             d.isParkedStar = true;
           }
@@ -1965,7 +2358,9 @@ export default function App() {
       const frameScale = dt * 60;
       const cueMoveEasing = cue.id.startsWith('count-')
         ? Math.min(0.14, SHOW_CONFIG.moveEasing * 1.55)
-        : SHOW_CONFIG.moveEasing;
+        : cue.id === 'shape-wine-pour' || cue.id === 'shape-cheers'
+          ? Math.min(0.13, SHOW_CONFIG.moveEasing * 1.45)
+          : SHOW_CONFIG.moveEasing;
       const moveFactor = 1 - Math.pow(1 - cueMoveEasing, frameScale);
       const colorFactor = 1 - Math.pow(1 - SHOW_CONFIG.colorLerpSpeed, frameScale);
       const isGroundCue = cue.id === 'takeoff-rise' || cue.id === 'landing' || cue.id === 'end';
